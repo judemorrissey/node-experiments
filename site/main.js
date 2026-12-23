@@ -6,11 +6,13 @@
 
 var bunyan = require('bunyan'); // logging
 var body_parser = require('body-parser'); // JSON body parsing
-var feathers = require('feathers'); // Express.js wrapper
-var feathers_nedb = require('feathers-nedb'); // feathers service for nedb
+var express = require('@feathersjs/express'); // Express.js bindings for feathers
+var feathers = require('@feathersjs/feathers').feathers; // service framework
+var NeDBService = require('feathers-nedb').NeDBService; // feathers service for nedb
 var minimist = require('minimist'); // command line arg parsing
-var nedb = require('nedb'); // embedded persistent or in-memory database
+var nedb = require('@seald-io/nedb'); // embedded persistent or in-memory database
 var path = require('path'); // path utils
+var socketio = require('@feathersjs/socketio'); // real-time transport
 
 /*******************************************************************
     Initialization
@@ -50,9 +52,8 @@ log.debug('Debug mode activated.');
     HTTP Interface
 *******************************************************************/
 
-var app = feathers()
-    .configure(feathers.rest())
-    .configure(feathers.socketio())
+var app = express(feathers())
+    .configure(socketio())
     .use(body_parser.json())
     .use(body_parser.urlencoded({extended: true}));
 
@@ -61,15 +62,25 @@ app.use((req, res, next) => {
     return next();
 });
 
-app.use('/todos', feathers_nedb({
+// services only see middleware registered before this
+app.configure(express.rest());
+
+app.use('/todos', new NeDBService({
     Model: db,
+    multi: true,
+    filters: {$not: true},
+    operators: ['$elemMatch', '$exists', '$size'],
     paginate: {
         default: 2,
         max: 4
     }
 }));
 
-app.use('/static', feathers.static(path.join(__dirname + '/static')));
+// send service events to every connected client
+app.on('connection', connection => app.channel('everybody').join(connection));
+app.publish(() => app.channel('everybody'));
+
+app.use('/static', express.static(path.join(__dirname + '/static')));
 
 app.get('/', (req, res) => {
     return res.sendFile(path.join(__dirname, 'index.html'));
